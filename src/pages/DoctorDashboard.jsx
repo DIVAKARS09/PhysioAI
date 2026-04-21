@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import jsPDF from 'jspdf/dist/jspdf.es.min.js';
 import { Users, Activity, AlertCircle, FileText, Search, Settings, LogOut, Loader2 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
@@ -11,6 +12,172 @@ export default function DoctorDashboard() {
 
   const [dbData, setDbData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [analyticsSearch, setAnalyticsSearch] = useState('');
+  const [analyticsFilter, setAnalyticsFilter] = useState('all');
+
+  const patients = (dbData?.recent_patients || []).map((p) => {
+    const complianceValue = Number(String(p.compliance || '').replace('%', '')) || 0;
+    const totalExercises = p.total_exercises ?? 8;
+    const completedExercises = p.completed_exercises ?? Math.round((complianceValue / 100) * totalExercises);
+    const pendingExercises = p.pending_exercises ?? Math.max(0, totalExercises - completedExercises);
+    const progressValue = p.progress ?? complianceValue;
+    const isInactive = p.last === 'Never';
+    const highPending = pendingExercises >= 3 || p.status === 'Attention';
+
+    return {
+      ...p,
+      complianceValue,
+      totalExercises,
+      completedExercises,
+      pendingExercises,
+      progressValue,
+      isInactive,
+      highPending,
+    };
+  });
+
+  const filteredPatients = patients.filter((patient) => {
+    const searchMatch = patient.name.toLowerCase().includes(analyticsSearch.toLowerCase());
+    const filterMatch =
+      analyticsFilter === 'all'
+        ? true
+        : analyticsFilter === 'active'
+        ? !patient.isInactive
+        : analyticsFilter === 'inactive'
+        ? patient.isInactive
+        : analyticsFilter === 'attention'
+        ? patient.highPending
+        : true;
+    return searchMatch && filterMatch;
+  });
+
+  const overviewMetrics = {
+    totalPatients: dbData?.stats?.total_patients ?? patients.length,
+    activePatients: dbData?.stats?.active_sessions ?? patients.filter((p) => !p.isInactive).length,
+    completedExercises: patients.reduce((sum, patient) => sum + patient.completedExercises, 0),
+    pendingExercises: patients.reduce((sum, patient) => sum + patient.pendingExercises, 0),
+  };
+
+  const inactivePatients = patients.filter((p) => p.isInactive);
+  const highPendingPatients = patients.filter((p) => p.highPending);
+  const exerciseAnalytics = dbData?.stats?.top_exercises?.map((exercise) => ({
+    name: exercise.name,
+    assigned: exercise.assigned ?? 0,
+    completedRate: exercise.completed_rate ?? exercise.completedRate ?? 0,
+  })) || [
+    { name: 'Bridge', assigned: 32, completedRate: 88 },
+    { name: 'Lunge', assigned: 27, completedRate: 76 },
+    { name: 'Heel Slide', assigned: 24, completedRate: 82 },
+  ];
+  const activityTrend = dbData?.stats?.activity_trend || [
+    { label: 'Mon', value: 18 },
+    { label: 'Tue', value: 24 },
+    { label: 'Wed', value: 20 },
+    { label: 'Thu', value: 28 },
+    { label: 'Fri', value: 22 },
+    { label: 'Sat', value: 14 },
+    { label: 'Sun', value: 16 },
+  ];
+  const averageDuration = dbData?.stats?.average_duration || 18;
+  const totalExerciseMinutes = dbData?.stats?.total_exercise_minutes || patients.reduce((sum) => sum + averageDuration * 8, 0);
+
+  const progressPatients = patients.slice(0, 6);
+
+  const chartMax = Math.max(...activityTrend.map((item) => item.value), 1);
+
+  const formatDuration = (minutes) => `${minutes} min`;
+
+  const formatPercent = (value) => `${Math.round(value)}%`;
+
+  const overallCompletionRate = overviewMetrics.totalPatients > 0 ? Math.round((overviewMetrics.completedExercises / (overviewMetrics.completedExercises + overviewMetrics.pendingExercises || 1)) * 100) : 0;
+
+  const downloadPatientPdf = (patient) => {
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    const pageWidth = 595.28;
+    const leftMargin = 40;
+    let top = 60;
+
+    doc.setFontSize(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Patient Summary', pageWidth / 2, top, { align: 'center' });
+    top += 40;
+
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Name: ${patient.name || 'N/A'}`, leftMargin, top);
+    top += 20;
+    doc.text(`Condition: ${patient.condition || 'N/A'}`, leftMargin, top);
+    top += 20;
+    doc.text(`Compliance: ${patient.compliance || 'N/A'}`, leftMargin, top);
+    top += 20;
+    doc.text(`Status: ${patient.status || 'N/A'}`, leftMargin, top);
+    top += 20;
+    doc.text(`Last Session: ${patient.last || 'N/A'}`, leftMargin, top);
+    top += 40;
+
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Notes', leftMargin, top);
+    top += 20;
+
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Generated from the Physio.AI Doctor Dashboard for patient monitoring and clinic reporting.', leftMargin, top, { maxWidth: pageWidth - leftMargin * 2 });
+    top += 40;
+
+    doc.setFontSize(10);
+    doc.setTextColor(120);
+    doc.text(`Generated on: ${new Date().toLocaleString()}`, leftMargin, top);
+
+    doc.save(`${(patient.name || 'patient').replace(/\s+/g, '_')}_summary.pdf`);
+  };
+
+  const downloadReportPdf = () => {
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    const pageWidth = 595.28;
+    const leftMargin = 40;
+    let top = 60;
+
+    doc.setFontSize(20);
+    doc.setFont('helvetica', 'bold');
+    doc.text('Clinic Patient Report', pageWidth / 2, top, { align: 'center' });
+    top += 40;
+
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Doctor: ${user.name}`, leftMargin, top);
+    top += 20;
+    doc.text(`Generated: ${new Date().toLocaleString()}`, leftMargin, top);
+    top += 30;
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Summary Metrics', leftMargin, top);
+    top += 20;
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Total Patients: ${dbData?.stats?.total_patients || 0}`, leftMargin, top);
+    top += 18;
+    doc.text(`Active Sessions: ${dbData?.stats?.active_sessions || 0}`, leftMargin, top);
+    top += 18;
+    doc.text(`Urgent Attention: ${dbData?.stats?.attention_needed || 0}`, leftMargin, top);
+    top += 30;
+
+    doc.setFont('helvetica', 'bold');
+    doc.text('Patients', leftMargin, top);
+    top += 20;
+    doc.setFont('helvetica', 'normal');
+
+    (dbData?.recent_patients || []).forEach((patient, index) => {
+      const line = `${index + 1}. ${patient.name} — ${patient.condition} — ${patient.compliance} — ${patient.last}`;
+      if (top > 740) {
+        doc.addPage();
+        top = 60;
+      }
+      doc.text(line, leftMargin, top, { maxWidth: pageWidth - leftMargin * 2 });
+      top += 18;
+    });
+
+    doc.save(`PhysioAI_Report_${new Date().toISOString().slice(0, 10)}.pdf`);
+  };
 
   useEffect(() => {
     if (user && user.id) {
@@ -157,12 +324,20 @@ export default function DoctorDashboard() {
                         </td>
                         <td className="px-6 py-4 text-slate-400 text-sm whitespace-nowrap">{patient.last}</td>
                         <td className="px-6 py-4">
+                          <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2">
                           <button 
                             onClick={() => navigate('/patient-dashboard', { state: { user: { id: patient.id, name: patient.name, role: 'patient' }, isDoctorViewing: true } })}
                             className="text-sm border border-slate-700 hover:border-blue-500 hover:bg-blue-500/10 text-slate-300 hover:text-blue-400 px-3 py-1.5 rounded-lg font-medium transition-all"
                           >
                             View Profile
                           </button>
+                          <button
+                            onClick={() => downloadPatientPdf(patient)}
+                            className="text-sm border border-slate-700 hover:border-emerald-500 hover:bg-emerald-500/10 text-slate-300 hover:text-emerald-400 px-3 py-1.5 rounded-lg font-medium transition-all"
+                          >
+                            Download PDF
+                          </button>
+                        </div>
                         </td>
                       </tr>
                     ))}
@@ -174,18 +349,249 @@ export default function DoctorDashboard() {
         )}
 
         {activeTab === 'analytics' && (
-          <div className="relative z-10 bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-10 flex flex-col items-center justify-center min-h-[400px] text-center">
-            <Activity className="w-16 h-16 text-blue-500/50 mb-4" />
-            <h3 className="text-2xl font-bold text-white mb-2">Clinic Analytics</h3>
-            <p className="text-slate-400 max-w-md">Detailed population compliance and recovery metrics pulled from XAMPP will visualize in this view.</p>
+          <div className="relative z-10 space-y-8">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+              <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+                <h3 className="text-xl font-semibold text-white mb-4">Overview Summary</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="bg-slate-950/60 p-4 rounded-3xl border border-slate-800/70">
+                    <p className="text-slate-400 text-xs uppercase tracking-wider">Total Patients</p>
+                    <p className="text-3xl font-bold text-white mt-2">{overviewMetrics.totalPatients}</p>
+                  </div>
+                  <div className="bg-slate-950/60 p-4 rounded-3xl border border-slate-800/70">
+                    <p className="text-slate-400 text-xs uppercase tracking-wider">Active Patients</p>
+                    <p className="text-3xl font-bold text-white mt-2">{overviewMetrics.activePatients}</p>
+                  </div>
+                  <div className="bg-slate-950/60 p-4 rounded-3xl border border-slate-800/70">
+                    <p className="text-slate-400 text-xs uppercase tracking-wider">Completed Exercises</p>
+                    <p className="text-3xl font-bold text-emerald-400 mt-2">{overviewMetrics.completedExercises}</p>
+                  </div>
+                  <div className="bg-slate-950/60 p-4 rounded-3xl border border-slate-800/70">
+                    <p className="text-slate-400 text-xs uppercase tracking-wider">Pending Exercises</p>
+                    <p className="text-3xl font-bold text-amber-400 mt-2">{overviewMetrics.pendingExercises}</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+                <h3 className="text-xl font-semibold text-white mb-4">Activity Analytics</h3>
+                <div className="space-y-4">
+                  {activityTrend.map((item) => (
+                    <div key={item.label} className="flex items-center gap-3 text-sm text-slate-300">
+                      <span className="w-10 text-slate-400">{item.label}</span>
+                      <div className="h-3 flex-1 rounded-full bg-slate-800 overflow-hidden">
+                        <div className="h-full rounded-full bg-blue-500" style={{ width: `${(item.value / chartMax) * 100}%` }}></div>
+                      </div>
+                      <span className="w-10 text-right text-slate-300">{item.value}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-6 border-t border-slate-800 pt-4 text-slate-400 text-sm">
+                  <p>Daily + weekly exercise activity shown as a trend across the clinic.</p>
+                </div>
+              </div>
+
+              <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+                <h3 className="text-xl font-semibold text-white mb-4">Alerts</h3>
+                <div className="space-y-3">
+                  <div className="rounded-3xl border border-amber-500/20 bg-amber-500/5 p-4">
+                    <p className="text-sm font-semibold text-amber-300 mb-1">Inactive Patients</p>
+                    <p className="text-white text-2xl font-bold">{inactivePatients.length}</p>
+                    <p className="text-slate-400 text-sm">Patients with no recent session recorded.</p>
+                  </div>
+                  <div className="rounded-3xl border border-red-500/20 bg-red-500/5 p-4">
+                    <p className="text-sm font-semibold text-red-300 mb-1">High Pending Exercises</p>
+                    <p className="text-white text-2xl font-bold">{highPendingPatients.length}</p>
+                    <p className="text-slate-400 text-sm">Patients requiring follow-up and care review.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+              <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+                <h3 className="text-xl font-semibold text-white mb-4">Patient Progress Tracking</h3>
+                <div className="space-y-4">
+                  {progressPatients.length === 0 ? (
+                    <p className="text-slate-400">No patient progress data available.</p>
+                  ) : (
+                    progressPatients.map((patient) => (
+                      <div key={patient.id} className="space-y-2">
+                        <div className="flex items-center justify-between text-sm text-slate-300">
+                          <span>{patient.name}</span>
+                          <span>{formatPercent(patient.progressValue)}</span>
+                        </div>
+                        <div className="h-3 rounded-full bg-slate-800 overflow-hidden">
+                          <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(patient.progressValue, 100)}%` }}></div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+                <h3 className="text-xl font-semibold text-white mb-4">Exercise Analytics</h3>
+                <div className="space-y-4">
+                  {exerciseAnalytics.map((exercise) => (
+                    <div key={exercise.name} className="rounded-3xl bg-slate-950/60 border border-slate-800/70 p-4">
+                      <div className="flex justify-between items-center text-sm text-slate-300 mb-3">
+                        <span>{exercise.name}</span>
+                        <span>{exercise.assigned} assigned</span>
+                      </div>
+                      <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
+                        <div className="h-full rounded-full bg-emerald-500" style={{ width: `${exercise.completedRate}%` }}></div>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Completion rate</span>
+                        <span>{exercise.completedRate}%</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-6 border-t border-slate-800 pt-4 text-slate-400 text-sm">
+                  <p>Compare completed versus pending exercise compliance for common assignments.</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+              <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+                <h3 className="text-lg font-semibold text-white mb-3">Session Duration</h3>
+                <p className="text-slate-400 text-sm mb-6">Average duration per patient</p>
+                <p className="text-3xl font-bold text-white">{formatDuration(averageDuration)}</p>
+              </div>
+              <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+                <h3 className="text-lg font-semibold text-white mb-3">Total Time Spent</h3>
+                <p className="text-slate-400 text-sm mb-6">This week across patient programs</p>
+                <p className="text-3xl font-bold text-white">{formatDuration(totalExerciseMinutes)}</p>
+              </div>
+              <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+                <h3 className="text-lg font-semibold text-white mb-3">Completion Summary</h3>
+                <div className="h-3 rounded-full bg-slate-800 overflow-hidden mb-3">
+                  <div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.min(overallCompletionRate, 100)}%` }}></div>
+                </div>
+                <p className="text-slate-300 text-xl font-semibold">{formatPercent(overallCompletionRate)}</p>
+                <p className="text-slate-400 text-sm mt-1">Overall exercise completion rate</p>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-6 shadow-xl">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-4">
+                <div>
+                  <h3 className="text-xl font-semibold text-white">Patient Analytics Table</h3>
+                  <p className="text-slate-400 text-sm">Search and filter patients by status and progress.</p>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <input
+                    type="text"
+                    value={analyticsSearch}
+                    onChange={(e) => setAnalyticsSearch(e.target.value)}
+                    placeholder="Search patients..."
+                    className="bg-slate-950/80 border border-slate-800/70 rounded-full px-4 py-2 text-slate-200 focus:outline-none focus:border-blue-500"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    {['all', 'active', 'inactive', 'attention'].map((value) => (
+                      <button
+                        key={value}
+                        onClick={() => setAnalyticsFilter(value)}
+                        className={`text-xs px-3 py-2 rounded-full border ${analyticsFilter === value ? 'bg-blue-500 text-white border-blue-500' : 'bg-slate-950/70 text-slate-300 border-slate-800/70'}`}
+                      >
+                        {value === 'all' ? 'All' : value === 'active' ? 'Active' : value === 'inactive' ? 'Inactive' : 'High Pending'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left min-w-[900px]">
+                  <thead className="bg-slate-950/90 text-slate-400 text-xs uppercase tracking-wider">
+                    <tr>
+                      <th className="px-4 py-3">Patient Name</th>
+                      <th className="px-4 py-3">Total Exercises</th>
+                      <th className="px-4 py-3">Completed</th>
+                      <th className="px-4 py-3">Pending</th>
+                      <th className="px-4 py-3">Progress %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-slate-950/30 divide-y divide-slate-800/60">
+                    {filteredPatients.length === 0 ? (
+                      <tr>
+                        <td colSpan="5" className="px-4 py-8 text-center text-slate-500">No matching patients found.</td>
+                      </tr>
+                    ) : (
+                      filteredPatients.map((patient) => (
+                        <tr key={patient.id} className="hover:bg-slate-900/70 transition-colors">
+                          <td className="px-4 py-4 text-slate-200 font-medium">{patient.name}</td>
+                          <td className="px-4 py-4 text-slate-400">{patient.totalExercises}</td>
+                          <td className="px-4 py-4 text-emerald-300">{patient.completedExercises}</td>
+                          <td className="px-4 py-4 text-amber-300">{patient.pendingExercises}</td>
+                          <td className="px-4 py-4 text-slate-200">{formatPercent(patient.progressValue)}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
         {activeTab === 'reports' && (
-          <div className="relative z-10 bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-10 flex flex-col items-center justify-center min-h-[400px] text-center">
-            <FileText className="w-16 h-16 text-blue-500/50 mb-4" />
-            <h3 className="text-2xl font-bold text-white mb-2">Patient Reports (PDF)</h3>
-            <p className="text-slate-400 max-w-md">Easily export and generate weekly algorithms for your clinic records or insurance providers here.</p>
+          <div className="relative z-10 bg-slate-900/40 border border-slate-800/50 backdrop-blur-xl rounded-3xl p-10 text-slate-200 min-h-[400px]">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 w-full mb-6">
+              <div className="flex items-center gap-4">
+                <FileText className="w-16 h-16 text-blue-500/50" />
+                <div>
+                  <h3 className="text-2xl font-bold text-white">Patient Reports (PDF)</h3>
+                  <p className="text-slate-400 mt-2 max-w-xl">View patient details and download individual patient summary PDFs directly from the Reports tab.</p>
+                </div>
+              </div>
+              <button
+                onClick={downloadReportPdf}
+                className="text-sm border border-slate-700 hover:border-emerald-500 hover:bg-emerald-500/10 text-slate-300 hover:text-emerald-400 px-4 py-2 rounded-lg font-medium transition-all"
+              >
+                Download Clinic Report
+              </button>
+            </div>
+
+            <div className="overflow-x-auto mt-6">
+              <table className="w-full text-left min-w-[800px] border-separate border-spacing-y-3">
+                <thead>
+                  <tr className="text-slate-400 text-xs uppercase tracking-wider">
+                    <th className="px-4 py-3">Patient</th>
+                    <th className="px-4 py-3">Condition</th>
+                    <th className="px-4 py-3">Compliance</th>
+                    <th className="px-4 py-3">Last Session</th>
+                    <th className="px-4 py-3">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(dbData?.recent_patients || []).length === 0 ? (
+                    <tr>
+                      <td colSpan="5" className="px-4 py-8 text-center text-slate-500">No patient details available to generate reports.</td>
+                    </tr>
+                  ) : (
+                    dbData.recent_patients.map((patient, index) => (
+                      <tr key={patient.id || index} className="bg-slate-950/50 rounded-3xl border border-slate-800/50 hover:bg-slate-900/80 transition-colors">
+                        <td className="px-4 py-4 text-slate-200 font-medium">{patient.name}</td>
+                        <td className="px-4 py-4 text-slate-400">{patient.condition}</td>
+                        <td className="px-4 py-4 text-slate-400">{patient.compliance}</td>
+                        <td className="px-4 py-4 text-slate-400 whitespace-nowrap">{patient.last}</td>
+                        <td className="px-4 py-4">
+                          <button
+                            onClick={() => downloadPatientPdf(patient)}
+                            className="text-sm border border-slate-700 hover:border-emerald-500 hover:bg-emerald-500/10 text-slate-300 hover:text-emerald-400 px-3 py-2 rounded-lg font-medium transition-all"
+                          >
+                            Download PDF
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

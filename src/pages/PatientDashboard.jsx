@@ -15,6 +15,7 @@ export default function PatientDashboard() {
 
   const [dbData, setDbData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [completingExerciseId, setCompletingExerciseId] = useState(null);
 
   useEffect(() => {
     if (user && user.id) {
@@ -26,6 +27,28 @@ export default function PatientDashboard() {
        setLoading(false); // No ID available, user likely didn't register through backend
     }
   }, [user?.id]);
+
+  const handleExerciseComplete = async (exerciseId) => {
+    setCompletingExerciseId(exerciseId);
+
+    try {
+      const response = await fetch(`http://localhost:5000/api/exercises/${exerciseId}/complete`, { method: 'PUT' });
+      if (!response.ok) {
+        throw new Error('Failed to mark exercise completed');
+      }
+
+      setDbData((prev) => ({
+        ...prev,
+        exercises: prev?.exercises?.map((e) =>
+          e.id === exerciseId ? { ...e, status: 'completed' } : e
+        ) || []
+      }));
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setCompletingExerciseId(null);
+    }
+  };
 
   return (
     <div className="flex h-screen bg-slate-950 text-slate-200 font-sans overflow-hidden">
@@ -156,20 +179,18 @@ export default function PatientDashboard() {
                         {i + 1}
                       </div>
                       <div>
-                        <h4 className="text-slate-200 font-medium text-sm">{ex.name}</h4>
+                        <h4 className="text-slate-200 font-medium text-sm">{ex.name || ex.exercise_name || ex.title || `Exercise ${i + 1}`}</h4>
                         <p className="text-slate-500 text-xs mt-0.5">{ex.reps} • {ex.duration}</p>
                       </div>
                     </div>
 
                     {ex.status !== 'completed' && (
                       <button 
-                         onClick={async () => {
-                             await fetch(`http://localhost:5000/api/exercises/${ex.id}/complete`, { method: 'PUT' });
-                             setDbData({ ...dbData, exercises: dbData.exercises.map(e => e.id === ex.id ? { ...e, status: 'completed' } : e) });
-                         }}
-                         className="px-3 py-1.5 bg-slate-800 hover:bg-emerald-600/20 text-slate-300 hover:text-emerald-400 text-xs font-semibold rounded-lg transition-colors border border-slate-700 hover:border-emerald-500/30"
+                         onClick={() => handleExerciseComplete(ex.id)}
+                         disabled={completingExerciseId === ex.id}
+                         className="px-3 py-1.5 bg-slate-800 hover:bg-emerald-600/20 text-slate-300 hover:text-emerald-400 text-xs font-semibold rounded-lg transition-colors border border-slate-700 hover:border-emerald-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        Mark Done
+                        {completingExerciseId === ex.id ? 'Completing...' : 'Mark Done'}
                       </button>
                     )}
                     {ex.status === 'completed' && (

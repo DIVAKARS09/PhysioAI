@@ -2,6 +2,7 @@ const express = require('express');
 const mysql = require('mysql2/promise');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
+const exercisePlan = require('../src/shared/exercisePlan.json');
 
 const app = express();
 app.use(cors());
@@ -113,10 +114,13 @@ app.post('/api/auth/register', async (req, res) => {
 
         // Auto-Seed Data for Patient Accounts
         if (role === 'patient') {
-            await dbPool.query(`INSERT INTO exercises (patient_id, name, reps, duration) VALUES 
-                (?, 'Heel Slides', '3 sets of 10', '5 min'),
-                (?, 'Straight Leg Raises', '3 sets of 12', '4 min'),
-                (?, 'Quad Sets', '2 sets of 15', '3 min')`, [newUserId, newUserId, newUserId]);
+            const patientExercises = exercisePlan.map(exercise => [
+                newUserId,
+                exercise.name,
+                `${exercise.sets} sets of ${exercise.reps}`,
+                '5 min'
+            ]);
+            await dbPool.query('INSERT INTO exercises (patient_id, name, reps, duration) VALUES ?', [patientExercises]);
             
             await dbPool.query(`INSERT INTO health_logs (patient_id, pain_score, compliance_score) VALUES (?, 4, 85)`, [newUserId]);
         }
@@ -175,10 +179,13 @@ app.get('/api/dashboard/patient/:id', async (req, res) => {
         
         // Auto-heal legacy accounts that have 0 exercises
         if (exercises.length === 0) {
-            await dbPool.query(`INSERT INTO exercises (patient_id, name, reps, duration) VALUES 
-                (?, 'Heel Slides', '3 sets of 10', '5 min'),
-                (?, 'Straight Leg Raises', '3 sets of 12', '4 min'),
-                (?, 'Quad Sets', '2 sets of 15', '3 min')`, [patientId, patientId, patientId]);
+            const patientExercises = exercisePlan.map(exercise => [
+                patientId,
+                exercise.name,
+                `${exercise.sets} sets of ${exercise.reps}`,
+                '5 min'
+            ]);
+            await dbPool.query('INSERT INTO exercises (patient_id, name, reps, duration) VALUES ?', [patientExercises]);
             [exercises] = await dbPool.query('SELECT id, name, reps, duration, status FROM exercises WHERE patient_id = ?', [patientId]);
         }
 
@@ -226,12 +233,32 @@ app.get('/api/dashboard/doctor/:id', async (req, res) => {
             ORDER BY u.created_at DESC
         `);
 
+        const [topExercises] = await dbPool.query(`
+            SELECT name,
+                   COUNT(*) AS assigned,
+                   ROUND(AVG(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) * 100) AS completed_rate
+            FROM exercises
+            GROUP BY name
+            ORDER BY assigned DESC
+            LIMIT 5
+        `);
+
+        const [exerciseTotals] = await dbPool.query(`
+            SELECT
+              SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_exercises,
+              SUM(CASE WHEN status != 'completed' THEN 1 ELSE 0 END) AS pending_exercises
+            FROM exercises
+        `);
+
         res.json({
             profile: doctors[0],
             stats: {
                 total_patients: patients.length,
                 active_sessions: patients.filter(p => p.last_session !== 'Never').length,
-                attention_needed: patients.filter(p => p.compliance < 80 || p.pain >= 6).length // Algorithm determining urgent care
+                attention_needed: patients.filter(p => p.compliance < 80 || p.pain >= 6).length,
+                top_exercises: topExercises,
+                completed_exercises: exerciseTotals[0]?.completed_exercises || 0,
+                pending_exercises: exerciseTotals[0]?.pending_exercises || 0,
             },
             recent_patients: patients.map(p => ({
                 id: p.id,
@@ -261,6 +288,21 @@ app.post('/api/health-log', async (req, res) => {
     } catch (err) {
         console.error("Health Log Error:", err);
         res.status(500).json({ error: "Server error saving health log." });
+    }
+});
+
+// 6. POST Route: Add Exercise
+app.post('/api/exercises', async (req, res) => {
+    try {
+        const { patient_id, name, reps, duration } = req.body;
+        const [result] = await dbPool.query(
+            'INSERT INTO exercises (patient_id, name, reps, duration) VALUES (?, ?, ?, ?)',
+            [patient_id, name, reps, duration]
+        );
+        res.status(201).json({ message: 'Exercise added successfully!', id: result.insertId });
+    } catch (err) {
+        console.error("Add Exercise Error:", err);
+        res.status(500).json({ error: 'Server error adding exercise.' });
     }
 });
 
