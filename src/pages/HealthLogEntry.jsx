@@ -1,124 +1,128 @@
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Save, Activity, Heart, Moon, AlertTriangle, Loader2 } from 'lucide-react';
+import { ArrowLeft, Save } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import { dataService } from '../services/dataService';
+import { Badge, Button, Card } from '../components/ui';
 
 export default function HealthLogEntry() {
   const navigate = useNavigate();
   const location = useLocation();
-  const analytics = location.state?.analytics;
-  const passedUser = location.state?.user;
-  const isDoctorViewing = location.state?.isDoctorViewing;
-  
-  // Set defaults to their most recently saved history
-  const [pain, setPain] = useState(analytics?.pain_score ?? 3);
-  const [fatigue, setFatigue] = useState(analytics?.fatigue_score ?? 2);
-  const [swelling, setSwelling] = useState(analytics?.swelling || 'none');
-  const [notes, setNotes] = useState(analytics?.notes || '');
-  const [isSaving, setIsSaving] = useState(false);
+  const { user } = useAuth();
+  const { addToast } = useToast();
+
+  const targetPatientId = location.state?.patientId || user?.id;
+  const latest = location.state?.latestLog;
+
+  const [pain, setPain] = useState(latest?.pain_score ?? 2);
+  const [fatigue, setFatigue] = useState(latest?.fatigue_score ?? 2);
+  const [swelling, setSwelling] = useState(latest?.swelling || 'none');
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setIsSaving(true);
-    
-    const storedUser = JSON.parse(localStorage.getItem('physio_user'));
-    const activeUser = passedUser || storedUser;
-    
-    if (activeUser && activeUser.id) {
-       try {
-           await fetch('http://localhost:5000/api/health-log', {
-               method: 'POST',
-               headers: { 'Content-Type': 'application/json' },
-               body: JSON.stringify({
-                   patient_id: activeUser.id,
-                   pain_score: parseInt(pain),
-                   fatigue: parseInt(fatigue),
-                   swelling: swelling,
-                   notes: notes,
-                   compliance_score: Math.floor(Math.random() * 20) + 80 // Realistic dynamic compliance bonus for daily interaction
-               })
-           });
-       } catch (err) {
-           console.error("Failed to save log", err);
-       }
+    if (!targetPatientId) return;
+    setSaving(true);
+    try {
+      await dataService.submitHealthLog({
+        patient_id: targetPatientId,
+        pain_score: Number(pain),
+        fatigue_score: Number(fatigue),
+        swelling,
+        notes: notes.trim(),
+      });
+      addToast('Daily health check-in recorded (patient-reported).', 'success');
+      navigate(-1);
+    } catch (err) {
+      addToast(err.message || 'Could not save check-in.', 'error');
+    } finally {
+      setSaving(false);
     }
-    
-    navigate('/patient-dashboard', { state: { user: passedUser, isDoctorViewing } });
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-200 font-sans p-4 md:p-8 relative overflow-hidden">
-      <div className="absolute top-[-10%] right-[-5%] w-96 h-96 bg-red-600/10 rounded-full blur-[100px] pointer-events-none"></div>
-
-      <div className="max-w-2xl mx-auto relative z-10">
-        <button onClick={() => navigate('/patient-dashboard')} className="flex items-center gap-2 text-slate-400 hover:text-white transition-colors mb-8">
-          <ArrowLeft className="w-5 h-5" /> Back to Dashboard
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-4 md:p-8">
+      <div className="max-w-2xl mx-auto space-y-6">
+        <button
+          type="button"
+          onClick={() => navigate(-1)}
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" /> Back
         </button>
 
-        <div className="bg-slate-900/50 border border-slate-800 backdrop-blur-xl rounded-3xl p-6 md:p-10 shadow-2xl">
-          <div className="flex items-center gap-4 mb-8">
-            <div className="p-3 bg-red-500/20 text-red-400 rounded-xl">
-              <Activity className="w-6 h-6" />
-            </div>
+        <Card padding="p-6 md:p-8">
+          <div className="flex items-start justify-between gap-4 mb-6">
             <div>
-              <h1 className="text-2xl font-bold text-white">Daily Health Log</h1>
-              <p className="text-slate-400 text-sm mt-1">Track your parameters for better clinical oversight.</p>
+              <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Daily Health Check-In</h1>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                Record how you feel today so your physiotherapist can review real symptom trends.
+              </p>
             </div>
+            <Badge variant="blue">Patient-Reported</Badge>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-8">
-            
-            {/* Pain Score */}
-            <div className="bg-slate-800/30 p-5 rounded-2xl border border-slate-700/50">
-              <div className="flex justify-between items-center mb-4">
-                <label className="text-sm font-medium text-slate-300 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-amber-400" /> Current Pain Level
-                </label>
-                <span className="text-xl font-bold text-white bg-slate-800 px-3 py-1 rounded-lg border border-slate-700">{pain}/10</span>
-              </div>
-              <input 
-                type="range" min="0" max="10" value={pain} onChange={(e) => setPain(e.target.value)}
-                className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-500 hover:accent-blue-400 transition-all"
-              />
-              <div className="flex justify-between text-xs text-slate-500 mt-2 font-medium uppercase tracking-wider">
-                <span>No Pain</span>
-                <span>Mild</span>
-                <span>Severe</span>
-                <span>Worst Possible</span>
-              </div>
-            </div>
-
-            {/* Fatigue Score */}
-            <div className="bg-slate-800/30 p-5 rounded-2xl border border-slate-700/50">
-              <div className="flex justify-between items-center mb-4">
-                <label className="text-sm font-medium text-slate-300 flex items-center gap-2">
-                  <Moon className="w-4 h-4 text-indigo-400" /> Fatigue & Sleep Quality
-                </label>
-                <span className="text-xl font-bold text-white bg-slate-800 px-3 py-1 rounded-lg border border-slate-700">{fatigue}/10</span>
-              </div>
-              <input 
-                type="range" min="0" max="10" value={fatigue} onChange={(e) => setFatigue(e.target.value)}
-                className="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-500 hover:accent-indigo-400 transition-all"
-              />
-              <div className="flex justify-between text-xs text-slate-500 mt-2 font-medium uppercase tracking-wider">
-                <span>Well Rested</span>
-                <span>Exhausted</span>
-              </div>
-            </div>
-
-            {/* Swelling Grid */}
+          <form onSubmit={handleSubmit} className="space-y-6">
             <div>
-              <label className="text-sm font-medium text-slate-300 mb-3 flex items-center gap-2">
-                <Heart className="w-4 h-4 text-emerald-400" /> Joint Swelling
-              </label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="flex justify-between items-center mb-2">
+                <label htmlFor="pain-slider" className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  Pain Level
+                </label>
+                <span className="text-lg font-bold text-sky-700 dark:text-sky-300">{pain} / 10</span>
+              </div>
+              <input
+                id="pain-slider"
+                type="range"
+                min="0"
+                max="10"
+                value={pain}
+                onChange={(e) => setPain(e.target.value)}
+                className="w-full accent-sky-700"
+              />
+              <div className="flex justify-between text-xs text-slate-500 mt-1">
+                <span>0 — No pain</span>
+                <span>5 — Moderate</span>
+                <span>10 — Severe</span>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex justify-between items-center mb-2">
+                <label htmlFor="fatigue-slider" className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  Fatigue Level
+                </label>
+                <span className="text-lg font-bold text-teal-700 dark:text-teal-300">{fatigue} / 10</span>
+              </div>
+              <input
+                id="fatigue-slider"
+                type="range"
+                min="0"
+                max="10"
+                value={fatigue}
+                onChange={(e) => setFatigue(e.target.value)}
+                className="w-full accent-teal-600"
+              />
+              <div className="flex justify-between text-xs text-slate-500 mt-1">
+                <span>0 — Well rested</span>
+                <span>10 — Exhausted</span>
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-2">Joint Swelling</span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {['none', 'mild', 'moderate', 'severe'].map((level) => (
                   <button
-                    key={level} type="button" onClick={() => setSwelling(level)}
-                    className={`py-3 rounded-xl border capitalize text-sm font-medium transition-all
-                      ${swelling === level 
-                        ? 'bg-blue-600/20 border-blue-500 text-blue-300 shadow-[0_0_15px_rgba(59,130,246,0.2)]' 
-                        : 'bg-slate-900/50 border-slate-700 text-slate-400 hover:bg-slate-800'
-                      }`}
+                    key={level}
+                    type="button"
+                    onClick={() => setSwelling(level)}
+                    className={`py-2.5 px-3 rounded-lg border text-sm font-medium capitalize cursor-pointer ${
+                      swelling === level
+                        ? 'bg-sky-700 text-white border-sky-700'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                    }`}
                   >
                     {level}
                   </button>
@@ -126,26 +130,25 @@ export default function HealthLogEntry() {
               </div>
             </div>
 
-            {/* Notes */}
             <div>
-              <label className="text-sm font-medium text-slate-300 mb-2 block">Additional Notes / Discomfort Location</label>
-              <textarea 
+              <label htmlFor="health-notes" className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-2">
+                Notes / Symptom Location
+              </label>
+              <textarea
+                id="health-notes"
+                rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                className="w-full bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all placeholder:text-slate-600 h-24 resize-none"
-                placeholder="Any specific sharp pains during walking?"
-              ></textarea>
+                placeholder="Describe any stiffness, discomfort, or improvements..."
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+              />
             </div>
 
-            <button 
-              type="submit" 
-              disabled={isSaving}
-              className={`w-full bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-400 hover:to-indigo-500 text-white font-medium py-4 rounded-xl shadow-xl shadow-blue-500/20 transition-all flex items-center justify-center gap-2 ${isSaving ? 'opacity-70 cursor-wait' : 'transform hover:-translate-y-1 active:translate-y-0'}`}
-            >
-              <Save className="w-5 h-5" /> {isSaving ? "Saving to Database..." : "Save Daily Log"}
-            </button>
+            <Button type="submit" size="lg" disabled={saving} className="w-full">
+              <Save className="h-4 w-4" /> {saving ? 'Saving...' : 'Save Check-In'}
+            </Button>
           </form>
-        </div>
+        </Card>
       </div>
     </div>
   );

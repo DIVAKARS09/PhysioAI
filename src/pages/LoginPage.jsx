@@ -1,277 +1,280 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Activity, User, Stethoscope, AlertCircle, Loader2 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { Activity, AlertCircle, Globe, Loader2, Moon, ShieldCheck, Stethoscope, Sun, User } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
+import { useToast } from '../context/ToastContext';
+import { DEMO_ACCOUNTS, dataService } from '../services/dataService';
+import { Badge, Button, Card, Input } from '../components/ui';
 
 export default function LoginPage() {
+  const navigate = useNavigate();
+  const { login, register, isDemo } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+  const { language, setLanguage, t } = useLanguage();
+  const { addToast } = useToast();
+
+  const [mode, setMode] = useState('login'); // login | register | forgot
   const [role, setRole] = useState('patient');
-  const [isLoginView, setIsLoginView] = useState(true);
-  
-  // Form Fields
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  
+  const [acceptedConsent, setAcceptedConsent] = useState(false);
   const [error, setError] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const navigate = useNavigate();
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleAuth = async (e) => {
+  const routeForRole = (assignedRole) => {
+    if (assignedRole === 'admin') return '/admin-dashboard';
+    if (assignedRole === 'doctor') return '/doctor-dashboard';
+    return '/patient-dashboard';
+  };
+
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setIsLoading(true);
     setError('');
+    setSubmitting(true);
 
     try {
-      // Validate confirm password for registration
-      if (!isLoginView && password !== confirmPassword) {
-        throw new Error("Passwords do not match!");
+      if (mode === 'forgot') {
+        const res = await dataService.requestPasswordReset(email);
+        addToast(res.message || 'Reset request submitted.', 'info');
+        setMode('login');
+        return;
       }
 
-      // Connecting to the newly constructed local Node/Express + XAMPP backend API!
-      const endpoint = isLoginView ? 'http://localhost:5000/api/auth/login' : 'http://localhost:5000/api/auth/register';
-      const payload = isLoginView 
-        ? { email, password }
-        : { name, email, phone, password, role };
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Server responded with an error.");
+      if (mode === 'register') {
+        if (password !== confirmPassword) throw new Error('Passwords do not match.');
+        if (!acceptedConsent) throw new Error('You must accept data processing consent to continue.');
+        const user = await register({
+          name,
+          email,
+          phone,
+          password,
+          role,
+          preferred_language: language,
+          accepted_consent: acceptedConsent,
+        });
+        addToast('Account created. Verification email flow prepared.', 'success');
+        navigate(routeForRole(user.role));
+        return;
       }
 
-      // Save to local storage for persistence across reloads
-      const userData = data.user || { name, email, role };
-      localStorage.setItem('physio_user', JSON.stringify(userData));
-
-      // Once successfully logged against XAMPP database, navigate properly!
-      const assignedRole = userData.role || role;
-      navigate(assignedRole === 'doctor' ? '/doctor-dashboard' : '/patient-dashboard', { state: { user: userData } });
-
+      const user = await login({ email, password });
+      addToast(`Welcome back, ${user.name}.`, 'success');
+      navigate(routeForRole(user.role));
     } catch (err) {
-      if (err.message === 'Failed to fetch') {
-         setError("Cannot hit the Database Server. Is your Node Backend running on port 5000?");
-      } else {
-         setError(err.message || "Authentication failed");
-      }
+      setError(err.message || 'Authentication failed.');
     } finally {
-      setIsLoading(false);
+      setSubmitting(false);
     }
   };
 
-  // Switch between Login and Register views
-  const toggleView = () => {
-    setIsLoginView(!isLoginView);
+  const fillDemo = (demoRole) => {
+    const acc = DEMO_ACCOUNTS[demoRole];
+    if (!acc) return;
+    setRole(demoRole);
+    setMode('login');
+    setEmail(acc.email);
+    setPassword(acc.password);
     setError('');
-    // Clear inputs when toggling
-    setPassword('');
-    setConfirmPassword('');
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 relative overflow-hidden">
-      {/* Background radial gradients for glassmorphism effect */}
-      <motion.div 
-        animate={{ scale: [1, 1.1, 1], opacity: [0.3, 0.5, 0.3] }}
-        transition={{ duration: 8, repeat: Infinity, ease: "easeInOut" }}
-        className="absolute top-[-20%] left-[-10%] w-[50%] h-[50%] bg-blue-600/20 rounded-full blur-[120px] pointer-events-none"
-      ></motion.div>
-      <motion.div 
-        animate={{ scale: [1, 1.2, 1], opacity: [0.2, 0.4, 0.2] }}
-        transition={{ duration: 10, repeat: Infinity, ease: "easeInOut", delay: 1 }}
-        className="absolute bottom-[-20%] right-[-10%] w-[50%] h-[50%] bg-indigo-600/20 rounded-full blur-[120px] pointer-events-none"
-      ></motion.div>
-
-      <motion.div 
-        initial={{ opacity: 0, y: 30 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
-        className="z-10 w-full max-w-md bg-slate-900/50 backdrop-blur-xl border border-slate-800/50 rounded-3xl p-8 shadow-2xl relative"
-      >
-        <div className="flex flex-col items-center mb-6">
-          <motion.div 
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            transition={{ type: "spring", stiffness: 200, damping: 15, delay: 0.2 }}
-            className="w-16 h-16 bg-blue-500/20 rounded-2xl flex items-center justify-center mb-4 border border-blue-500/30 shadow-[0_0_30px_rgba(59,130,246,0.2)]"
-          >
-            <Activity className="w-8 h-8 text-blue-400" />
-          </motion.div>
-          <motion.h1 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.4 }}
-            className="text-3xl font-bold bg-gradient-to-r from-blue-400 to-indigo-400 bg-clip-text text-transparent"
-          >
-            Physio.AI
-          </motion.h1>
-          <motion.p 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.5 }}
-            className="text-slate-400 mt-2 text-center text-sm"
-          >
-            {isLoginView ? 'Sign in to access your portal' : 'Create an account to begin'}
-          </motion.p>
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col">
+      <header className="px-6 py-4 flex items-center justify-between max-w-6xl w-full mx-auto">
+        <div className="flex items-center gap-2.5">
+          <div className="h-9 w-9 rounded-lg bg-sky-700 text-white flex items-center justify-center">
+            <Activity className="h-5 w-5" />
+          </div>
+          <div>
+            <p className="text-base font-bold text-slate-900 dark:text-white leading-tight">{t('brand')}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t('tagline')}</p>
+          </div>
         </div>
-
-        <motion.div 
-          initial={{ opacity: 0, x: -20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ delay: 0.6 }}
-          className="flex gap-2 p-1 bg-slate-800/50 rounded-xl mb-6 relative z-20"
-        >
-          <button 
+        <div className="flex items-center gap-2">
+          <Badge variant={isDemo ? 'amber' : 'teal'} className="hidden sm:inline-flex">
+            {isDemo ? t('demoBadge') : t('liveBadge')}
+          </Badge>
+          <button
             type="button"
-            onClick={() => setRole('patient')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${role === 'patient' ? 'bg-blue-500 text-white shadow-lg shadow-blue-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-700/50'}`}
+            onClick={() => setLanguage(language === 'en' ? 'ta' : 'en')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 cursor-pointer"
           >
-            <User className="w-4 h-4" /> Patient
+            <Globe className="h-3.5 w-3.5" /> {language === 'en' ? 'தமிழ்' : 'EN'}
           </button>
-          <button 
+          <button
             type="button"
-            onClick={() => setRole('doctor')}
-            className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${role === 'doctor' ? 'bg-indigo-500 text-white shadow-lg shadow-indigo-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-700/50'}`}
+            onClick={toggleTheme}
+            aria-label="Toggle color theme"
+            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 cursor-pointer"
           >
-            <Stethoscope className="w-4 h-4" /> Doctor
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
-        </motion.div>
+        </div>
+      </header>
 
-        <AnimatePresence>
-          {error && (
-            <motion.div 
-              initial={{ opacity: 0, height: 0, marginBottom: 0 }}
-              animate={{ opacity: 1, height: 'auto', marginBottom: 16 }}
-              exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-              className="p-3 bg-amber-500/10 border border-amber-500/50 rounded-xl flex items-start gap-2 overflow-hidden"
-            >
-              <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-              <p className="text-amber-400 text-sm font-medium">{error}</p>
-            </motion.div>
-          )}
-        </AnimatePresence>
+      <main className="flex-1 flex items-center justify-center p-4">
+        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
+          <div className="hidden lg:block space-y-5 pr-4">
+            <Badge variant="teal">Clinician-Supervised AI Rehabilitation</Badge>
+            <h1 className="text-3xl font-bold text-slate-900 dark:text-white tracking-tight leading-tight">
+              Structured physiotherapy tracking, personalized treatment plans, and guided sessions.
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Built for patients, physiotherapists, and clinic administrators with real-time MediaPipe pose geometry,
+              bilingual English & Tamil voice guidance, and clear separation of measured, patient-reported, and clinician-assessed data.
+            </p>
+            <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-4 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+              <strong>Clinical Safety Notice:</strong> {t('disclaimer')}
+            </div>
+          </div>
 
-        <motion.form 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 0.8 }}
-          onSubmit={handleAuth} 
-          className="space-y-4 relative z-20"
-        >
-          {/* Conditional Registration Fields */}
-          <AnimatePresence>
-            {!isLoginView && (
-              <motion.div 
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className="space-y-4 overflow-hidden"
+          <Card padding="p-6 sm:p-8" className="shadow-sm">
+            <div className="mb-6">
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+                {mode === 'login' ? 'Sign in to your portal' : mode === 'register' ? 'Create an account' : 'Password recovery'}
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                {mode === 'forgot'
+                  ? 'Enter your email address to request a recovery token.'
+                  : 'Access your assigned rehabilitation workspace securely.'}
+              </p>
+            </div>
+
+            {mode === 'register' && (
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 mb-5">
+                <button
+                  type="button"
+                  onClick={() => setRole('patient')}
+                  className={`flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium cursor-pointer ${
+                    role === 'patient' ? 'bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 shadow-xs' : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <User className="h-4 w-4" /> Patient
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRole('doctor')}
+                  className={`flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium cursor-pointer ${
+                    role === 'doctor' ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 shadow-xs' : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Stethoscope className="h-4 w-4" /> Doctor
+                </button>
+              </div>
+            )}
+
+            {error && (
+              <div role="alert" className="mb-4 flex items-start gap-2 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/20 p-3 text-sm text-rose-700 dark:text-rose-300">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === 'register' && (
+                <>
+                  <Input id="name" label="Full Name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Karthik Subramanian" />
+                  <Input id="phone" label="Phone Number" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98400 00000" />
+                </>
+              )}
+
+              <Input id="email" label="Email Address" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@clinic.org" />
+
+              {mode !== 'forgot' && (
+                <Input
+                  id="password"
+                  label="Password"
+                  type="password"
+                  required
+                  minLength={mode === 'register' ? 8 : 6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                />
+              )}
+
+              {mode === 'register' && (
+                <>
+                  <Input
+                    id="confirmPassword"
+                    label="Confirm Password"
+                    type="password"
+                    required
+                    minLength={8}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="••••••••"
+                  />
+                  <label className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={acceptedConsent}
+                      onChange={(e) => setAcceptedConsent(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      I consent to processing my rehabilitation logs and profile data for clinician-supervised care. Camera analysis remains opt-in inside exercise sessions.
+                    </span>
+                  </label>
+                </>
+              )}
+
+              <Button type="submit" disabled={submitting} size="lg" className="w-full">
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                {mode === 'login' ? 'Sign In' : mode === 'register' ? 'Create Account' : 'Request Recovery Link'}
+              </Button>
+            </form>
+
+            <div className="mt-4 flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setMode(mode === 'register' ? 'login' : 'register');
+                }}
+                className="font-medium text-sky-700 dark:text-sky-400 hover:underline cursor-pointer"
               >
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Full Name</label>
-                  <input 
-                    type="text" 
-                    value={name}
-                    onChange={e => setName(e.target.value)}
-                    className="w-full bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 flex items-center text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all placeholder:text-slate-600"
-                    placeholder="John Doe"
-                    required={!isLoginView}
-                  />
+                {mode === 'register' ? 'Already have an account? Sign in' : 'Need an account? Register'}
+              </button>
+              {mode === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setMode('forgot');
+                  }}
+                  className="text-slate-500 hover:text-slate-700 dark:text-slate-400 hover:underline cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
+
+            {isDemo && mode === 'login' && (
+              <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-700 space-y-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Demo Mode Quick Fill (Password: Password123)
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => fillDemo('patient')}>
+                    <User className="h-3.5 w-3.5" /> Patient
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => fillDemo('doctor')}>
+                    <Stethoscope className="h-3.5 w-3.5" /> Doctor
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => fillDemo('admin')}>
+                    <ShieldCheck className="h-3.5 w-3.5" /> Admin
+                  </Button>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Phone Number</label>
-                  <input 
-                    type="tel" 
-                    value={phone}
-                    onChange={e => setPhone(e.target.value)}
-                    className="w-full bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 flex items-center text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all placeholder:text-slate-600"
-                    placeholder="+1 (555) 000-0000"
-                    required={!isLoginView}
-                  />
-                </div>
-              </motion.div>
+              </div>
             )}
-          </AnimatePresence>
-
-          {/* Standard Fields */}
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-1">Email Address</label>
-            <input 
-              type="email" 
-              value={email}
-              onChange={e => setEmail(e.target.value)}
-              className="w-full bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 flex items-center text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all placeholder:text-slate-600"
-              placeholder="Enter your email"
-              required
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-slate-300 mb-1">Password</label>
-            <input 
-              type="password" 
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              className="w-full bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 flex items-center text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all placeholder:text-slate-600"
-              placeholder="••••••••"
-              required
-              minLength={6}
-            />
-          </div>
-
-          <AnimatePresence>
-            {!isLoginView && (
-               <motion.div
-                 initial={{ opacity: 0, height: 0 }}
-                 animate={{ opacity: 1, height: 'auto' }}
-                 exit={{ opacity: 0, height: 0 }}
-               >
-                 <label className="block text-sm font-medium text-slate-300 mb-1 mt-4">Confirm Password</label>
-                 <input 
-                   type="password" 
-                   value={confirmPassword}
-                   onChange={e => setConfirmPassword(e.target.value)}
-                   className="w-full bg-slate-950/50 border border-slate-700/50 rounded-xl px-4 py-3 flex items-center text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/50 transition-all placeholder:text-slate-600"
-                   placeholder="••••••••"
-                   required={!isLoginView}
-                   minLength={6}
-                 />
-               </motion.div>
-            )}
-          </AnimatePresence>
-          
-          <motion.button 
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-            type="submit" 
-            disabled={isLoading}
-            className={`w-full bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-400 hover:to-indigo-500 text-white font-medium py-3 rounded-xl shadow-lg shadow-blue-500/25 mt-6 flex items-center justify-center transition-all ${isLoading ? 'opacity-80 cursor-not-allowed' : ''}`}
-          >
-            {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : (isLoginView ? `Sign In as ${role === 'patient' ? 'Patient' : 'Doctor'}` : `Register as ${role === 'patient' ? 'Patient' : 'Doctor'}`)}
-          </motion.button>
-        </motion.form>
-
-        <motion.div 
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1 }}
-          className="mt-6 text-center"
-        >
-          <button 
-            type="button" 
-            onClick={toggleView}
-            className="text-slate-400 hover:text-slate-200 text-sm font-medium transition-colors"
-          >
-            {isLoginView ? "Don't have an account? Register" : "Already have an account? Sign In"}
-          </button>
-        </motion.div>
-      </motion.div>
+          </Card>
+        </div>
+      </main>
     </div>
   );
 }
