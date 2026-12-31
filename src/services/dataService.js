@@ -133,6 +133,43 @@ function createDemoSeed() {
     audit_logs: [
       { id: 1, actor_email: 'admin@physio.ai', action: 'demo.environment_initialized', resource_type: 'system', resource_id: 'physioai', created_at: new Date(now - 10 * day).toISOString() },
     ],
+    clinical_assessments: [
+      {
+        id: 1,
+        patient_id: 1,
+        doctor_id: 2,
+        doctor_name: 'Dr. Sam Chen',
+        assessment_type: 'initial',
+        presenting_complaints: 'Demo intake: Post-ACL stiffness and mild swelling on stair descent.',
+        medical_history: 'Right knee ACL reconstruction 6 weeks prior.',
+        pain_score: 5,
+        affected_regions: ['right_knee', 'right_hip'],
+        rom_measurements: { knee_flexion_deg: 110, knee_extension_deg: -5 },
+        muscle_strength: { quadriceps: '4/5', hamstrings: '4/5' },
+        functional_limitations: 'Difficulty descending stairs without rail support.',
+        rehab_goals: 'Restore 0–130° pain-free flexion and symmetrical squat mechanics.',
+        precautions: 'Avoid pivoting and high-impact plyometrics.',
+        observations: 'Mild quad inhibition noted at terminal extension (demo).',
+        assessed_at: new Date(now - 9 * day).toISOString(),
+      },
+    ],
+    clinical_notes: [
+      {
+        id: 1,
+        patient_id: 1,
+        patient_name: 'Alex Rivera',
+        doctor_id: 2,
+        doctor_name: 'Dr. Sam Chen',
+        note_type: 'progress',
+        title: 'Week 2 Rehabilitation Review (Demo)',
+        subjective: 'Patient reports reduced morning stiffness and pain improved to 3/10.',
+        objective: 'Completed 2x8 squats with 91% symmetry measured in demo session.',
+        assessment: 'Progressing safely within Phase 2 guidelines.',
+        plan: 'Continue current protocol; reassess ROM at upcoming teleconsultation.',
+        follow_up_instructions: 'Pause if swelling increases overnight.',
+        created_at: new Date(now - 2 * day).toISOString(),
+      },
+    ],
     settings: {
       clinic_name: 'PhysioAI Rehabilitation Platform (Demo)',
       min_visibility: 0.55,
@@ -483,6 +520,17 @@ export const dataService = {
   async createAppointment(payload, doctorUser) {
     if (!IS_DEMO_MODE) return apiFetch('/appointments', { method: 'POST', body: JSON.stringify(payload) });
     const db = readDemoDb();
+    const newStart = new Date(payload.scheduled_at).getTime();
+    const newEnd = newStart + (Number(payload.duration_minutes) || 30) * 60000;
+    const conflict = db.appointments.find((other) => {
+      if (other.doctor_id !== doctorUser.id || other.status !== 'scheduled') return false;
+      const oStart = new Date(other.scheduled_at).getTime();
+      const oEnd = oStart + (Number(other.duration_minutes) || 30) * 60000;
+      return newStart < oEnd && newEnd > oStart;
+    });
+    if (conflict) {
+      throw new Error(`Time slot conflicts with ${conflict.patient_name}'s scheduled visit.`);
+    }
     const patient = db.users.find((u) => Number(u.id) === Number(payload.patient_id));
     const appt = {
       id: db.seq.appt++,
@@ -574,5 +622,189 @@ export const dataService = {
     pushAudit(db, 'admin', 'assignment.created', 'assignment', `${doctorId}:${patientId}`);
     writeDemoDb(db);
     return { assigned: true };
+  },
+
+  async updateExercise(id, patch, actorEmail = 'clinician') {
+    if (!IS_DEMO_MODE) return apiFetch(`/exercises/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
+    const db = readDemoDb();
+    const target = db.exercises.find((e) => Number(e.id) === Number(id));
+    if (!target) throw new Error('Exercise not found.');
+    Object.assign(target, patch);
+    pushAudit(db, actorEmail, 'exercise.updated', 'exercise', id);
+    writeDemoDb(db);
+    return target;
+  },
+
+  async getAllDoctorSessions(doctorUser) {
+    if (!IS_DEMO_MODE) return apiFetch('/doctor/sessions');
+    const db = readDemoDb();
+    const allowedIds =
+      doctorUser.role === 'admin'
+        ? db.users.filter((u) => u.role === 'patient').map((u) => u.id)
+        : db.assignments.filter((a) => a.doctor_id === doctorUser.id && a.status === 'active').map((a) => a.patient_id);
+    const sessions = db.exercise_sessions
+      .filter((s) => allowedIds.includes(Number(s.patient_id)))
+      .map((s) => {
+        const patient = db.users.find((u) => Number(u.id) === Number(s.patient_id));
+        return { ...s, patient_name: patient?.name || 'Patient' };
+      })
+      .sort((a, b) => new Date(b.started_at) - new Date(a.started_at));
+    return { sessions };
+  },
+
+  async getDoctorHealthLogs(doctorUser) {
+    if (!IS_DEMO_MODE) {
+      const pts = await apiFetch('/doctor/patients');
+      const summaries = await Promise.all((pts.patients || []).map((p) => apiFetch(`/patients/${p.id}/summary`)));
+      return {
+        logs: summaries.flatMap((sum) => (sum.healthLogs || []).map((l) => ({ ...l, patient_name: sum.profile?.name || 'Patient' }))).sort((a, b) => new Date(b.logged_at) - new Date(a.logged_at)),
+      };
+    }
+    const db = readDemoDb();
+    const allowedIds =
+      doctorUser.role === 'admin'
+        ? db.users.filter((u) => u.role === 'patient').map((u) => u.id)
+        : db.assignments.filter((a) => a.doctor_id === doctorUser.id && a.status === 'active').map((a) => a.patient_id);
+    const logs = db.health_logs
+      .filter((l) => allowedIds.includes(Number(l.patient_id)))
+      .map((l) => {
+        const patient = db.users.find((u) => Number(u.id) === Number(l.patient_id));
+        return { ...l, patient_name: patient?.name || 'Patient' };
+      })
+      .sort((a, b) => new Date(b.logged_at) - new Date(a.logged_at));
+    return { logs };
+  },
+
+  async getClinicalAssessments(patientId = null) {
+    if (!IS_DEMO_MODE) {
+      if (!patientId) return { assessments: [] };
+      return apiFetch(`/patients/${patientId}/assessments`);
+    }
+    const db = readDemoDb();
+    const list = db.clinical_assessments || [];
+    const filtered = patientId ? list.filter((a) => Number(a.patient_id) === Number(patientId)) : list;
+    return {
+      assessments: filtered
+        .map((a) => ({ ...a, patient_name: db.users.find((u) => Number(u.id) === Number(a.patient_id))?.name || 'Patient' }))
+        .sort((a, b) => new Date(b.assessed_at) - new Date(a.assessed_at)),
+    };
+  },
+
+  async createClinicalAssessment(patientId, payload, doctorUser) {
+    if (!IS_DEMO_MODE) return apiFetch(`/patients/${patientId}/assessments`, { method: 'POST', body: JSON.stringify(payload) });
+    const db = readDemoDb();
+    if (!db.clinical_assessments) db.clinical_assessments = [];
+    const record = {
+      id: Date.now(),
+      patient_id: Number(patientId),
+      doctor_id: doctorUser.id,
+      doctor_name: doctorUser.name,
+      ...payload,
+      assessed_at: payload.assessed_at || new Date().toISOString(),
+    };
+    db.clinical_assessments.unshift(record);
+    pushAudit(db, doctorUser.email, 'clinical_assessment.created', 'assessment', record.id);
+    writeDemoDb(db);
+    return record;
+  },
+
+  async getClinicalNotes(patientId = null, search = '') {
+    if (!IS_DEMO_MODE) {
+      const params = new URLSearchParams();
+      if (patientId) params.set('patient_id', patientId);
+      if (search) params.set('search', search);
+      const qs = params.toString();
+      return apiFetch(`/clinical-notes${qs ? `?${qs}` : ''}`);
+    }
+    const db = readDemoDb();
+    const q = search.trim().toLowerCase();
+    const notes = (db.clinical_notes || [])
+      .filter((n) => (!patientId || Number(n.patient_id) === Number(patientId)))
+      .map((n) => ({
+        ...n,
+        patient_name: n.patient_name || db.users.find((u) => Number(u.id) === Number(n.patient_id))?.name || 'Patient',
+      }))
+      .filter((n) => !q || (n.title || '').toLowerCase().includes(q) || (n.patient_name || '').toLowerCase().includes(q) || (n.subjective || '').toLowerCase().includes(q) || (n.assessment || '').toLowerCase().includes(q))
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    return { notes };
+  },
+
+  async createClinicalNote(payload, doctorUser) {
+    if (!IS_DEMO_MODE) return apiFetch('/clinical-notes', { method: 'POST', body: JSON.stringify(payload) });
+    const db = readDemoDb();
+    if (!db.clinical_notes) db.clinical_notes = [];
+    const patient = db.users.find((u) => Number(u.id) === Number(payload.patient_id));
+    const note = {
+      id: Date.now(),
+      patient_id: Number(payload.patient_id),
+      patient_name: patient?.name || 'Patient',
+      doctor_id: doctorUser.id,
+      doctor_name: doctorUser.name,
+      ...payload,
+      created_at: new Date().toISOString(),
+    };
+    db.clinical_notes.unshift(note);
+    pushAudit(db, doctorUser.email, 'clinical_note.created', 'clinical_note', note.id);
+    writeDemoDb(db);
+    return note;
+  },
+
+  async updateAppointment(id, patch, doctorUser) {
+    if (!IS_DEMO_MODE) return apiFetch(`/appointments/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
+    const db = readDemoDb();
+    const target = db.appointments.find((a) => Number(a.id) === Number(id));
+    if (!target) throw new Error('Appointment not found.');
+    const nextStart = new Date(patch.scheduled_at || target.scheduled_at).getTime();
+    const nextDur = Number(patch.duration_minutes || target.duration_minutes || 30) * 60000;
+    const nextEnd = nextStart + nextDur;
+    if ((patch.status || target.status) === 'scheduled' && patch.scheduled_at) {
+      const conflict = db.appointments.find((other) => {
+        if (Number(other.id) === Number(id) || other.doctor_id !== target.doctor_id || other.status !== 'scheduled') return false;
+        const oStart = new Date(other.scheduled_at).getTime();
+        const oEnd = oStart + Number(other.duration_minutes || 30) * 60000;
+        return nextStart < oEnd && nextEnd > oStart;
+      });
+      if (conflict) throw new Error(`Time slot conflicts with ${conflict.patient_name}'s appointment.`);
+    }
+    Object.assign(target, patch);
+    pushAudit(db, doctorUser.email, 'appointment.updated', 'appointment', id);
+    writeDemoDb(db);
+    return target;
+  },
+
+  async getAllTreatmentPlans(doctorUser) {
+    if (!IS_DEMO_MODE) {
+      const pts = await apiFetch('/doctor/patients');
+      const results = await Promise.all((pts.patients || []).map((p) => apiFetch(`/patients/${p.id}/treatment-plans`)));
+      return { plans: results.flatMap((r) => r.plans || []) };
+    }
+    const db = readDemoDb();
+    const allowedIds =
+      doctorUser.role === 'admin'
+        ? db.users.filter((u) => u.role === 'patient').map((u) => u.id)
+        : db.assignments.filter((a) => a.doctor_id === doctorUser.id && a.status === 'active').map((a) => a.patient_id);
+    const plans = db.treatment_plans
+      .filter((p) => allowedIds.includes(Number(p.patient_id)))
+      .map((p) => ({
+        ...enrichPlanExercises(p, db.exercises),
+        patient_name: db.users.find((u) => Number(u.id) === Number(p.patient_id))?.name || 'Patient',
+      }))
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    return { plans };
+  },
+
+  async updateDoctorProfile(userId, patch) {
+    if (!IS_DEMO_MODE) return { updated: true, ...patch };
+    const db = readDemoDb();
+    const user = db.users.find((u) => Number(u.id) === Number(userId));
+    if (user) {
+      if (patch.name) user.name = patch.name;
+      if (patch.phone !== undefined) user.phone = patch.phone;
+      if (patch.specialty !== undefined) user.specialty = patch.specialty;
+      if (patch.clinic_name !== undefined) user.clinic_name = patch.clinic_name;
+      if (patch.license_number !== undefined) user.license_number = patch.license_number;
+      writeDemoDb(db);
+    }
+    return user;
   },
 };

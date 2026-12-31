@@ -8,6 +8,7 @@ const authRoutes = require('./routes/v1/auth.routes');
 const clinicRoutes = require('./routes/v1/clinic.routes');
 const rehabRoutes = require('./routes/v1/rehab.routes');
 const platformRoutes = require('./routes/v1/platform.routes');
+const clinicalRoutes = require('./routes/v1/clinical.routes');
 
 const app = express();
 
@@ -32,6 +33,7 @@ app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1', clinicRoutes);
 app.use('/api/v1', rehabRoutes);
 app.use('/api/v1', platformRoutes);
+app.use('/api/v1', clinicalRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

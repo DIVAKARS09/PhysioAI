@@ -1,15 +1,25 @@
 import { useState } from 'react';
-import { BookOpen, Camera, Plus, Search, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { Archive, BookOpen, Camera, Edit3, Eye, Plus, Search, ShieldCheck, AlertTriangle } from 'lucide-react';
 import { EXERCISE_CATEGORIES } from '../../shared/exerciseCatalog';
-import { Badge, Button, Card, EmptyState, Input, Select } from '../ui';
+import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, Modal, Select } from '../ui';
 import { useLanguage } from '../../context/LanguageContext';
 
-export default function ExerciseLibraryPanel({ exercises = [], canManage = false, onCreateExercise }) {
+export default function ExerciseLibraryPanel({
+  exercises = [],
+  canManage = false,
+  onCreateExercise,
+  onUpdateExercise,
+}) {
   const { language } = useLanguage();
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [search, setSearch] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({
+  const [editingId, setEditingId] = useState(null);
+  const [detailEx, setDetailEx] = useState(null);
+  const [archiveTarget, setArchiveTarget] = useState(null);
+
+  const emptyForm = {
     name: '',
     category_slug: 'knee',
     difficulty: 'beginner',
@@ -21,19 +31,41 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
     camera_position: 'Full body visible facing camera',
     precautions: '',
     clinician_validated: false,
-  });
+  };
+  const [form, setForm] = useState(emptyForm);
 
   const filtered = exercises.filter((ex) => {
+    const isArchived = ex.is_active === false || ex.is_active === 0;
+    if (!showArchived && isArchived) return false;
+    if (showArchived && !isArchived) return false;
     const catMatch = selectedCategory === 'all' || ex.category_slug === selectedCategory;
     const q = search.trim().toLowerCase();
     const searchMatch = !q || ex.name.toLowerCase().includes(q) || (ex.description || '').toLowerCase().includes(q);
     return catMatch && searchMatch;
   });
 
+  const openEdit = (ex) => {
+    setEditingId(ex.id);
+    setForm({
+      name: ex.name || '',
+      category_slug: ex.category_slug || 'knee',
+      difficulty: ex.difficulty || 'beginner',
+      description: ex.description || '',
+      instructionsText: (ex.instructions || []).join('\n'),
+      default_sets: ex.default_sets || 2,
+      default_reps: ex.default_reps || 10,
+      default_rest_seconds: ex.default_rest_seconds || 45,
+      camera_position: ex.camera_position || 'Full body visible facing camera',
+      precautions: ex.precautions || '',
+      clinician_validated: Boolean(ex.clinician_validated),
+    });
+    setShowForm(true);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!form.name.trim() || !form.description.trim()) return;
-    await onCreateExercise?.({
+    const payload = {
       name: form.name.trim(),
       category_slug: form.category_slug,
       difficulty: form.difficulty,
@@ -44,10 +76,15 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
       default_rest_seconds: Number(form.default_rest_seconds) || 45,
       camera_position: form.camera_position,
       precautions: form.precautions,
-      ai_tracking_compatible: false,
       clinician_validated: Boolean(form.clinician_validated),
-    });
-    setForm({ ...form, name: '', description: '', instructionsText: '', precautions: '' });
+    };
+    if (editingId && onUpdateExercise) {
+      await onUpdateExercise(editingId, payload);
+    } else if (onCreateExercise) {
+      await onCreateExercise({ ...payload, ai_tracking_compatible: false, is_active: true });
+    }
+    setForm(emptyForm);
+    setEditingId(null);
     setShowForm(false);
   };
 
@@ -55,20 +92,39 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white">Clinician Exercise Library</h2>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white font-['Manrope','Inter',sans-serif]">
+            Clinician Exercise Library
+          </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Organized across 10 anatomical and mobility regions. AI rules require clinician validation before clinical reliance.
+            10 anatomical and mobility regions. AI rules require physiotherapist validation before clinical reliance.
           </p>
         </div>
-        {canManage && (
-          <Button onClick={() => setShowForm((prev) => !prev)}>
-            <Plus className="h-4 w-4" /> {showForm ? 'Close Form' : 'Add Exercise'}
-          </Button>
-        )}
+        <div className="flex gap-2">
+          {canManage && (
+            <Button variant="secondary" size="sm" onClick={() => setShowArchived((s) => !s)}>
+              <Archive className="h-4 w-4" /> {showArchived ? 'View Active' : 'Archived'}
+            </Button>
+          )}
+          {canManage && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditingId(null);
+                setForm(emptyForm);
+                setShowForm((prev) => !prev);
+              }}
+            >
+              <Plus className="h-4 w-4" /> {showForm ? 'Close Form' : 'Add Exercise'}
+            </Button>
+          )}
+        </div>
       </div>
 
       {showForm && canManage && (
         <Card>
+          <h3 className="text-base font-bold text-slate-900 dark:text-white mb-4">
+            {editingId ? 'Edit Exercise' : 'Create New Exercise'}
+          </h3>
           <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Input label="Exercise Name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             <Select
@@ -93,7 +149,7 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
               <Input label="Reps" type="number" min="1" value={form.default_reps} onChange={(e) => setForm({ ...form, default_reps: e.target.value })} />
               <Input label="Rest (s)" type="number" min="10" value={form.default_rest_seconds} onChange={(e) => setForm({ ...form, default_rest_seconds: e.target.value })} />
             </div>
-            <Input label="Precautions" value={form.precautions} onChange={(e) => setForm({ ...form, precautions: e.target.value })} placeholder="Pain thresholds or contraindications" />
+            <Input label="Precautions" value={form.precautions} onChange={(e) => setForm({ ...form, precautions: e.target.value })} />
             <div className="md:col-span-2">
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">Clinical Description</label>
               <textarea
@@ -105,7 +161,7 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
               />
             </div>
             <div className="md:col-span-2">
-              <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">Step-by-step Instructions (one per line)</label>
+              <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1.5">Instructions (one per line)</label>
               <textarea
                 rows={3}
                 value={form.instructionsText}
@@ -122,7 +178,7 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
                 />
                 Mark as clinician-validated protocol
               </label>
-              <Button type="submit" variant="teal">Save Exercise</Button>
+              <Button type="submit" variant="teal">{editingId ? 'Save Changes' : 'Create Exercise'}</Button>
             </div>
           </form>
         </Card>
@@ -149,7 +205,7 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
                 : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
             }`}
           >
-            All ({exercises.length})
+            All ({exercises.filter((e) => (showArchived ? e.is_active === false || e.is_active === 0 : e.is_active !== false && e.is_active !== 0)).length})
           </button>
           {EXERCISE_CATEGORIES.map((cat) => (
             <button
@@ -169,7 +225,7 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
       </div>
 
       {filtered.length === 0 ? (
-        <EmptyState icon={BookOpen} title="No matching exercises" description="Try another body region or search term." />
+        <EmptyState icon={BookOpen} title={showArchived ? 'No archived exercises' : 'No matching exercises'} description="Try another body region or search term." />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((ex) => {
@@ -200,28 +256,94 @@ export default function ExerciseLibraryPanel({ exercises = [], canManage = false
                   />
                 )}
 
-                <p className="text-sm text-slate-600 dark:text-slate-300 flex-1">{ex.description}</p>
+                <p className="text-sm text-slate-600 dark:text-slate-300 flex-1 line-clamp-3">{ex.description}</p>
 
-                <div className="flex flex-wrap gap-2 text-xs">
-                  <Badge variant="blue">{ex.default_sets} sets × {ex.default_reps} reps</Badge>
+                <div className="flex flex-wrap gap-1.5 text-xs">
+                  <Badge variant="blue">{ex.default_sets} × {ex.default_reps}</Badge>
                   <Badge variant="neutral">Rest {ex.default_rest_seconds}s</Badge>
                   {ex.clinician_validated ? (
                     <Badge variant="teal"><ShieldCheck className="h-3 w-3" /> Validated</Badge>
                   ) : (
-                    <Badge variant="amber"><AlertTriangle className="h-3 w-3" /> Needs Validation</Badge>
+                    <Badge variant="amber"><AlertTriangle className="h-3 w-3" /> Pending Validation</Badge>
                   )}
                 </div>
 
-                {ex.precautions && (
-                  <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-2">
-                    <strong>Precaution:</strong> {ex.precautions}
-                  </p>
-                )}
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-700">
+                  <Button size="sm" variant="ghost" onClick={() => setDetailEx(ex)}>
+                    <Eye className="h-3.5 w-3.5" /> Details
+                  </Button>
+                  {canManage && (
+                    <div className="flex gap-1">
+                      <Button size="sm" variant="secondary" onClick={() => openEdit(ex)}>
+                        <Edit3 className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={showArchived ? 'Restore exercise' : 'Archive exercise'}
+                        onClick={() => setArchiveTarget(ex)}
+                      >
+                        <Archive className="h-3.5 w-3.5 text-slate-500" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </Card>
             );
           })}
         </div>
       )}
+
+      <Modal open={Boolean(detailEx)} onClose={() => setDetailEx(null)} title={detailEx?.name || 'Exercise'} subtitle={`${detailEx?.category_slug} • ${detailEx?.difficulty}`}>
+        {detailEx && (
+          <div className="space-y-4">
+            {detailEx.media_url && (
+              <img src={detailEx.media_url} alt={detailEx.name} className="w-full h-56 object-cover rounded-xl border border-slate-200 dark:border-slate-700" />
+            )}
+            <p className="text-sm text-slate-700 dark:text-slate-200">{detailEx.description}</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900">
+                <span className="text-slate-500 block">Sets × Reps</span>
+                <strong className="text-slate-900 dark:text-white">{detailEx.default_sets} × {detailEx.default_reps}</strong>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900">
+                <span className="text-slate-500 block">Rest</span>
+                <strong className="text-slate-900 dark:text-white">{detailEx.default_rest_seconds}s</strong>
+              </div>
+              <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 col-span-2">
+                <span className="text-slate-500 block">Camera Position</span>
+                <strong className="text-slate-900 dark:text-white">{detailEx.camera_position || 'Standard view'}</strong>
+              </div>
+            </div>
+            <div>
+              <h4 className="text-xs font-bold uppercase text-slate-500 mb-2">Step-by-Step Instructions</h4>
+              <ol className="list-decimal list-inside space-y-1 text-sm text-slate-700 dark:text-slate-200">
+                {(detailEx.instructions || []).map((step, i) => <li key={i}>{step}</li>)}
+              </ol>
+            </div>
+            {detailEx.precautions && (
+              <div className="rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 p-3 text-xs text-amber-900 dark:text-amber-200">
+                <strong>Precautions:</strong> {detailEx.precautions}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(archiveTarget)}
+        title={showArchived ? 'Restore Exercise' : 'Archive Exercise'}
+        message={`${showArchived ? 'Restore' : 'Archive'} "${archiveTarget?.name}"? ${showArchived ? 'It will return to the active library.' : 'Existing historical plans remain intact.'}`}
+        confirmLabel={showArchived ? 'Restore' : 'Archive'}
+        variant={showArchived ? 'teal' : 'danger'}
+        onCancel={() => setArchiveTarget(null)}
+        onConfirm={async () => {
+          if (archiveTarget && onUpdateExercise) {
+            await onUpdateExercise(archiveTarget.id, { is_active: showArchived });
+          }
+          setArchiveTarget(null);
+        }}
+      />
     </div>
   );
 }
